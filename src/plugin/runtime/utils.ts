@@ -90,7 +90,7 @@ export function base64ToUint8Array(str) {
 export function gunzip(buf) {
   return new Response(
     new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip")),
-  ).bytes();
+  ).arrayBuffer();
 }
 
 export ${CREATE_LAZY_WASM_MODULE}
