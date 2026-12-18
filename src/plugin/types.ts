@@ -100,6 +100,8 @@ export interface RenderedChunk {
 export interface UnwasmPlugin {
   name: string;
 
+  options: (this: { meta: { rollupVersion: string; rolldownVersion?: string } }) => void;
+
   resolveId: {
     order: "pre";
     filter: { id: StringFilter<RegExp> };

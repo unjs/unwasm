@@ -55,8 +55,18 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
     return _parseCache[name];
   }
 
-  return {
+  const plugin: UnwasmPlugin = {
     name: "unwasm",
+    options() {
+      // Rollup >= 5 never matches ids containing `\0` against `filter.id`, which
+      // would skip our virtual modules. Handlers check the id themselves, so drop
+      // the filters there and keep them for hosts that match natively (Rolldown).
+      const { rollupVersion, rolldownVersion } = this.meta;
+      if (!rolldownVersion && Number.parseInt(rollupVersion) >= 5) {
+        delete (plugin.resolveId as { filter?: unknown }).filter;
+        delete (plugin.load as { filter?: unknown }).filter;
+      }
+    },
     resolveId: {
       order: "pre",
       filter: {
@@ -252,6 +262,8 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
       }
     },
   };
+
+  return plugin;
 }
 
 /** @deprecated use unwasm export */
