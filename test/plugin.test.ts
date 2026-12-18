@@ -471,6 +471,68 @@ describe("plugin:filters", () => {
   });
 });
 
+describe("plugin:output hooks", () => {
+  it("are not registered without esmImport", () => {
+    for (const plugin of [unwasm({}), unwasm({ esmImport: false })]) {
+      expect(plugin).not.toHaveProperty("renderChunk");
+      expect(plugin).not.toHaveProperty("generateBundle");
+    }
+  });
+
+  it("are registered with esmImport", () => {
+    const plugin = unwasm({ esmImport: true });
+    expect(plugin.generateBundle).toBeTypeOf("function");
+    expect(plugin.renderChunk!.handler).toBeTypeOf("function");
+    // No `\0` prefix: chunks hold it either raw or escaped.
+    expect(plugin.renderChunk!.filter).toEqual({ code: "unwasm:external:" });
+  });
+
+  const wasmId = r("../examples/sum.wasm") + "?module";
+  const modules: Record<string, string> = {
+    entry: `export const load = () => import("wasm");`,
+    wasm: `export { default } from ${JSON.stringify(wasmId)};`,
+  };
+
+  // Rollup ignores the filter, so both have to produce the same rewrite.
+  for (const { builder, bundle, calls } of [
+    { builder: "rollup", bundle: rollup, calls: ["index.mjs", "wasm.mjs"] },
+    { builder: "rolldown", bundle: rolldown as unknown as typeof rollup, calls: ["wasm.mjs"] },
+  ]) {
+    it(`${builder} calls renderChunk for ${calls.join(", ")}`, async () => {
+      const plugin = unwasm({ esmImport: true });
+      const { handler } = plugin.renderChunk!;
+      const called: string[] = [];
+      plugin.renderChunk!.handler = function (code, chunk) {
+        called.push(chunk.fileName);
+        return handler.call(this, code, chunk);
+      };
+      const build = await bundle({
+        input: "entry",
+        plugins: [
+          {
+            name: "entry",
+            resolveId: (id) => (id in modules || id === wasmId ? id : undefined),
+            load: (id) => modules[id],
+          },
+          plugin,
+        ],
+      });
+      const { output } = await build.generate({
+        format: "esm",
+        entryFileNames: "index.mjs",
+        chunkFileNames: "wasm.mjs",
+      });
+      expect(called.sort()).toEqual(calls);
+
+      const chunk = output.find((o) => o.fileName === "wasm.mjs") as { code: string };
+      const asset = output.find((o) => o.type === "asset")!;
+      expect(chunk.code).toMatch(/import\(["']\.\/wasm\/sum-[\da-f]+\.wasm["']\)/);
+      expect(chunk.code).toContain(`./${asset.fileName}`);
+      expect(chunk.code).not.toContain("unwasm:external:");
+    });
+  }
+});
+
 describe("plugin:sync", () => {
   // Hosts running hooks inside sync loader hooks (e.g. env-runner's self
   // runner) return `this.resolve()` results directly and can't await hooks.

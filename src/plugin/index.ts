@@ -10,6 +10,7 @@ import {
   escapeRegExp,
   sha1,
   UMWASM_HELPERS_ID,
+  UNWASM_EXTERNAL_MARKER,
   UNWASM_EXTERNAL_PREFIX,
   UNWASM_EXTERNAL_RE,
   UnwasmPluginOptions,
@@ -116,17 +117,6 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
         }
       },
     },
-    generateBundle() {
-      if (opts.esmImport) {
-        for (const asset of Object.values(assets)) {
-          this.emitFile({
-            type: "asset",
-            source: asset.source,
-            fileName: asset.name,
-          });
-        }
-      }
-    },
     load: {
       order: "pre",
       filter: {
@@ -216,52 +206,66 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
         };
       },
     },
-    renderChunk(code: string, chunk: RenderedChunk) {
-      if (!opts.esmImport) {
-        return;
-      }
-
-      if (!(
-        chunk.moduleIds.some((id) => WASM_ID_RE.test(id)) ||
-        chunk.imports.some((id) => WASM_ID_RE.test(id))
-      )) {
-        return;
-      }
-      const s = new MagicString(code);
-      const resolveImport = (id: string) => {
-        if (typeof id !== "string") {
-          return;
-        }
-        const asset = assets[id];
-        if (!asset) {
-          return;
-        }
-        const nestedLevel = chunk.fileName.split("/").filter(Boolean /* handle // */).length - 1;
-        const relativeId = (nestedLevel ? "../".repeat(nestedLevel) : "./") + asset.name;
-        return {
-          relativeId,
-          asset,
-        };
-      };
-      for (const match of code.matchAll(UNWASM_EXTERNAL_RE)) {
-        const resolved = resolveImport(match[2]);
-        const index = match.index as number;
-        const len = match[0].length;
-        if (!resolved || !index) {
-          console.warn(`Failed to resolve WASM import: ${JSON.stringify(match[1])}`);
-          continue;
-        }
-        s.overwrite(index, index + len, resolved.relativeId);
-      }
-      if (s.hasChanged()) {
-        return {
-          code: s.toString(),
-          // `includeContent: true` guarantees non-null `sourcesContent` entries
-          map: s.generateMap({ includeContent: true }) as RawSourceMap,
-        };
-      }
-    },
   };
+
+  // Only `esmImport` emits `.wasm` assets and external ids to rewrite. Bundlers
+  // pay for each registered output hook, even when it returns at once.
+  if (opts.esmImport) {
+    plugin.generateBundle = function () {
+      for (const asset of Object.values(assets)) {
+        this.emitFile({
+          type: "asset",
+          source: asset.source,
+          fileName: asset.name,
+        });
+      }
+    };
+    plugin.renderChunk = {
+      // Native filter in Rolldown. Rollup ignores it and calls the handler for every chunk.
+      filter: { code: UNWASM_EXTERNAL_MARKER },
+      handler(code: string, chunk: RenderedChunk) {
+        if (!(
+          chunk.moduleIds.some((id) => WASM_ID_RE.test(id)) ||
+          chunk.imports.some((id) => WASM_ID_RE.test(id))
+        )) {
+          return;
+        }
+        const s = new MagicString(code);
+        const resolveImport = (id: string) => {
+          if (typeof id !== "string") {
+            return;
+          }
+          const asset = assets[id];
+          if (!asset) {
+            return;
+          }
+          const nestedLevel = chunk.fileName.split("/").filter(Boolean /* handle // */).length - 1;
+          const relativeId = (nestedLevel ? "../".repeat(nestedLevel) : "./") + asset.name;
+          return {
+            relativeId,
+            asset,
+          };
+        };
+        for (const match of code.matchAll(UNWASM_EXTERNAL_RE)) {
+          const resolved = resolveImport(match[2]);
+          const index = match.index as number;
+          const len = match[0].length;
+          if (!resolved || !index) {
+            console.warn(`Failed to resolve WASM import: ${JSON.stringify(match[1])}`);
+            continue;
+          }
+          s.overwrite(index, index + len, resolved.relativeId);
+        }
+        if (s.hasChanged()) {
+          return {
+            code: s.toString(),
+            // `includeContent: true` guarantees non-null `sourcesContent` entries
+            map: s.generateMap({ includeContent: true }) as RawSourceMap,
+          };
+        }
+      },
+    };
+  }
 
   return plugin;
 }

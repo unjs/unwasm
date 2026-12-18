@@ -124,11 +124,16 @@ export interface UnwasmPlugin {
     handler: (this: PluginContext, code: string, id: string) => Awaitable<TransformResult>;
   };
 
-  generateBundle: (this: PluginContext) => void;
+  /** Only set with `esmImport`. */
+  generateBundle?: (this: PluginContext) => void;
 
-  renderChunk: (
-    this: PluginContext,
-    code: string,
-    chunk: RenderedChunk,
-  ) => Awaitable<RenderChunkResult>;
+  /** Only set with `esmImport`. */
+  renderChunk?: {
+    filter: { code: StringFilter };
+    handler: (
+      this: PluginContext,
+      code: string,
+      chunk: RenderedChunk,
+    ) => Awaitable<RenderChunkResult>;
+  };
 }
