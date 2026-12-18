@@ -1,6 +1,6 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync, readdirSync } from "node:fs";
-import { copyFile, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { it, describe, expect } from "vitest";
 import { evalModule } from "mlly";
 import { nodeResolve as rollupNodeResolve } from "@rollup/plugin-node-resolve";
@@ -549,11 +549,9 @@ async function _rspackBuild(entry: string, name: string, pluginOpts: UnwasmPlugi
           chunkFormat: "module",
           // `modern-module` emits runtime-free ESM, closest to the other builders.
           library: { type: "modern-module" },
-          // Single initial chunk, for two reasons: the constant `filename` above
-          // would otherwise collide with `modern-module`'s separate runtime
-          // chunk, and rspack's async chunk loader uses a computed `import()`
-          // that Miniflare's static module scan cannot follow. Async chunks are
-          // covered separately in the rspack-specific tests below.
+          // Single initial chunk: the constant `filename` above would otherwise
+          // collide with `modern-module`'s separate runtime chunk. Async chunks
+          // are covered separately in the rspack-specific tests below.
           asyncChunks: false,
           clean: true,
         },
@@ -588,11 +586,32 @@ async function _rspackBuild(entry: string, name: string, pluginOpts: UnwasmPlugi
 
 async function _evalCloudflare(name: string) {
   const { Miniflare } = await import("miniflare");
+  const root = r(`.tmp/${name}`);
+  const files = await readdir(root, { recursive: true });
+  const outputModules = await Promise.all(
+    files
+      .filter((file) => /\.(mjs|wasm)$/.test(file))
+      .map(async (file) => [
+        file.replaceAll("\\", "/"),
+        {
+          type: file.endsWith(".wasm") ? ("wasm" as const) : ("esm" as const),
+          contents: new Uint8Array(await readFile(join(root, file))),
+        },
+      ]),
+  );
   const mf = new Miniflare({
-    modules: true,
-    modulesRules: [{ type: "CompiledWasm", include: ["**/*.wasm"] }],
-    scriptPath: r(`.tmp/${name}/_mf.mjs`),
-    script: `
+    workers: [
+      {
+        config: {
+          name: "test",
+          compatibilityDate: "2026-01-01",
+          manifest: {
+            mainModule: "_mf.mjs",
+            modules: {
+              ...Object.fromEntries(outputModules),
+              "_mf.mjs": {
+                type: "esm",
+                contents: `
 import { test } from "./index.mjs";
 export default {
   async fetch(request, env, ctx) {
@@ -600,6 +619,12 @@ export default {
   }
 }
 `,
+              },
+            },
+          },
+        },
+      },
+    ],
   });
   const res = await mf.dispatchFetch("http://localhost");
   await mf.dispose();
