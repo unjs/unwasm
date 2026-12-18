@@ -33,7 +33,9 @@ export type WasmAsset = {
   exports: string[];
 };
 
-export const UNWASM_EXTERNAL_PREFIX = "\0unwasm:external:";
+/** Without the `\0` prefix, which chunks can hold raw or escaped. */
+export const UNWASM_EXTERNAL_MARKER = "unwasm:external:";
+export const UNWASM_EXTERNAL_PREFIX = "\0" + UNWASM_EXTERNAL_MARKER;
 export const UNWASM_EXTERNAL_RE = /(\0|\\0)unwasm:external:([^"']+)/gu;
 export const UMWASM_HELPERS_ID = "\0unwasm:helpers";
 
