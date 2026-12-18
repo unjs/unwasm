@@ -439,6 +439,38 @@ describe("plugin:rspack (specifics)", () => {
   }, 30_000);
 });
 
+describe("plugin:filters", () => {
+  const input = r("fixture/static-import.mjs");
+  const hosts = {
+    rollup: (plugin: any) =>
+      rollup({ input, plugins: [rollupNodeResolve({}), plugin] }).then((b) =>
+        b.generate({ format: "esm" }),
+      ),
+    rolldown: (plugin: any) =>
+      rolldown({ input, plugins: [plugin] }).then((b) => b.generate({ format: "esm" })),
+    vite: (plugin: any) =>
+      viteBuild({
+        configFile: false,
+        logLevel: "silent",
+        plugins: [plugin],
+        build: { write: false, target: "esnext", lib: { entry: input, formats: ["es"] } },
+      }),
+  };
+
+  // Rollup 5 never matches `\0` ids, native filters must remain for the others.
+  it.each([
+    ["rollup", false],
+    ["rolldown", true],
+    ["vite", true],
+  ] as const)("%s keeps id filters: %s", async (host, kept) => {
+    const plugin = unwasm({});
+    await hosts[host](plugin);
+    expect("filter" in plugin.resolveId).toBe(kept);
+    expect("filter" in plugin.load).toBe(kept);
+    expect("filter" in plugin.transform).toBe(true);
+  });
+});
+
 describe("plugin:sync", () => {
   // Hosts running hooks inside sync loader hooks (e.g. env-runner's self
   // runner) return `this.resolve()` results directly and can't await hooks.

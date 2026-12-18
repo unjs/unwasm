@@ -7,6 +7,7 @@ import type { RawSourceMap, RenderedChunk, ResolvedId, UnwasmPlugin } from "./ty
 import { getWasmESMBinding, getWasmModuleBinding } from "./runtime/binding";
 import { getPluginUtils } from "./runtime/utils";
 import {
+  escapeRegExp,
   sha1,
   UMWASM_HELPERS_ID,
   UNWASM_EXTERNAL_PREFIX,
@@ -54,12 +55,27 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
     return _parseCache[name];
   }
 
-  return {
+  const plugin: UnwasmPlugin = {
     name: "unwasm",
+    options() {
+      // Rollup >= 5 never matches ids containing `\0` against `filter.id`, which
+      // would skip our virtual modules. Handlers check the id themselves, so drop
+      // the filters there and keep them for hosts that match natively (Rolldown).
+      const { rollupVersion, rolldownVersion } = this.meta;
+      if (!rolldownVersion && Number.parseInt(rollupVersion) >= 5) {
+        delete (plugin.resolveId as { filter?: unknown }).filter;
+        delete (plugin.load as { filter?: unknown }).filter;
+      }
+    },
     resolveId: {
       order: "pre",
-      // No `filter.id`: Rollup 5 never matches ids containing `\0` against it,
-      // which would skip the virtual modules handled below.
+      filter: {
+        id: [
+          new RegExp("^" + escapeRegExp(UMWASM_HELPERS_ID) + "$"),
+          new RegExp("^" + UNWASM_EXTERNAL_PREFIX),
+          WASM_ID_RE,
+        ],
+      },
       // Hooks are kept sync so they can run inside sync loader hooks
       // (e.g. env-runner's self runner, using `module.registerHooks`).
       handler(id, importer) {
@@ -113,7 +129,9 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
     },
     load: {
       order: "pre",
-      // No `filter.id`, see `resolveId`.
+      filter: {
+        id: [new RegExp("^" + escapeRegExp(UMWASM_HELPERS_ID) + "$"), WASM_ID_RE],
+      },
       handler(id) {
         if (id === UMWASM_HELPERS_ID) {
           return getPluginUtils();
@@ -244,6 +262,8 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
       }
     },
   };
+
+  return plugin;
 }
 
 /** @deprecated use unwasm export */
