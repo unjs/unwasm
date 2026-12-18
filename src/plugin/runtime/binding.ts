@@ -88,8 +88,9 @@ import { base64ToUint8Array, gunzip } from "${UMWASM_HELPERS_ID}";
 ${importsCode}
 
 function _instantiate(imports = _imports) {
-  const _dataPromise = gunzip(base64ToUint8Array("${gzip(asset.source).toString("base64")}"))
-  return _dataPromise.then((_data) => WebAssembly.instantiate(_data, imports))  }
+  return gunzip(base64ToUint8Array("${gzip(asset.source).toString("base64")}"))
+    .then((_data) => WebAssembly.instantiate(_data, imports))
+}
   `;
 }
 
