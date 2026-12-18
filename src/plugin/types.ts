@@ -102,7 +102,6 @@ export interface UnwasmPlugin {
 
   resolveId: {
     order: "pre";
-    filter: { id: StringFilter<RegExp> };
     handler: (
       this: PluginContext,
       id: string,
@@ -112,7 +111,6 @@ export interface UnwasmPlugin {
 
   load: {
     order: "pre";
-    filter: { id: StringFilter };
     handler: (this: PluginContext, id: string) => Awaitable<LoadResult>;
   };
 

@@ -7,7 +7,6 @@ import type { RawSourceMap, RenderedChunk, ResolvedId, UnwasmPlugin } from "./ty
 import { getWasmESMBinding, getWasmModuleBinding } from "./runtime/binding";
 import { getPluginUtils } from "./runtime/utils";
 import {
-  escapeRegExp,
   sha1,
   UMWASM_HELPERS_ID,
   UNWASM_EXTERNAL_PREFIX,
@@ -59,13 +58,8 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
     name: "unwasm",
     resolveId: {
       order: "pre",
-      filter: {
-        id: [
-          new RegExp("^" + escapeRegExp(UMWASM_HELPERS_ID) + "$"),
-          new RegExp("^" + UNWASM_EXTERNAL_PREFIX),
-          WASM_ID_RE,
-        ],
-      },
+      // No `filter.id`: Rollup 5 never matches ids containing `\0` against it,
+      // which would skip the virtual modules handled below.
       // Hooks are kept sync so they can run inside sync loader hooks
       // (e.g. env-runner's self runner, using `module.registerHooks`).
       handler(id, importer) {
@@ -119,9 +113,7 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
     },
     load: {
       order: "pre",
-      filter: {
-        id: [new RegExp("^" + escapeRegExp(UMWASM_HELPERS_ID) + "$"), WASM_ID_RE],
-      },
+      // No `filter.id`, see `resolveId`.
       handler(id) {
         if (id === UMWASM_HELPERS_ID) {
           return getPluginUtils();
