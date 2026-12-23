@@ -608,6 +608,33 @@ describe("plugin:esmImportPath", () => {
     expect(resolveId.call({ resolve } as any, id, r("entry.mjs"))).toBe(null);
   });
 
+  // `lazy` inlines a helper that depends on another one, which must not leak in the binding
+  it("lazy binding supports a wasm export named like an inner helper", async () => {
+    const name = "getExports";
+    // (module (func (export "getExports") (result i32) i32.const 42))
+    const source = Buffer.from([
+      ...[0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
+      ...[1, 5, 1, 0x60, 0, 1, 0x7f],
+      ...[3, 2, 1, 0],
+      ...[7, name.length + 4, 1, name.length, ...Buffer.from(name), 0, 0],
+      ...[10, 6, 1, 4, 0, 0x41, 42, 0x0b],
+    ]);
+    const plugin = unwasm({ lazy: true, esmImport: true, esmImportPath: paths.absolute });
+    const { code } = plugin.transform.handler.call(
+      {} as any,
+      source.toString("binary"),
+      "/source/a.wasm",
+    ) as { code: string };
+    const bytes = JSON.stringify([...source]);
+    const mod = await evalModule(
+      code.replace(
+        'import("/source/a.wasm")',
+        `Promise.resolve(new WebAssembly.Module(new Uint8Array(${bytes})))`,
+      ),
+    );
+    expect(await mod.getExports()).toBe(42);
+  });
+
   it("does not register the output hooks", () => {
     const plugin = unwasm({ esmImport: true, esmImportPath: paths.file });
     expect(plugin).not.toHaveProperty("renderChunk");

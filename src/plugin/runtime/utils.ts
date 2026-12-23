@@ -57,7 +57,12 @@ const CREATE_LAZY_WASM_MODULE = /* js */ `function createLazyWasmModule(_instant
 /** Helpers to inline in a binding that cannot import the virtual helpers module */
 export const inlineHelpers = {
   getExports: GET_EXPORTS,
-  createLazyWasmModule: `${GET_EXPORTS}\n\n${CREATE_LAZY_WASM_MODULE}`,
+  // Scoped: a wasm module may have an export named `getExports`
+  createLazyWasmModule: `const createLazyWasmModule = (() => {
+${GET_EXPORTS}
+
+return ${CREATE_LAZY_WASM_MODULE};
+})();`,
 };
 
 export function getPluginUtils() {
