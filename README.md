@@ -131,6 +131,7 @@ export default {
 - `esmImport` (default: `false`): Import the `.wasm` file directly instead of bundling it. Required on Cloudflare Workers, and works in any environment with native `.wasm` module imports.
 - `esmImportPath`: With `esmImport`, a function that gets the absolute path of a `.wasm` file and returns the path to import it from. See [custom import path](#custom-import-path).
 - `lazy` (default: `false`): Import `.wasm` files through a lazily evaluated proxy, for runtimes without top-level `await`.
+- `compress` (default: `false`): Compress the `.wasm` file with gzip before encoding it with Base64. Works in any environment with the Compression Streams API. Reduces the bundle size at the cost of slower startup. Has no effect with `esmImport` or on `?module` imports.
 
 #### Custom import path
 

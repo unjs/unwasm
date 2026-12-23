@@ -37,6 +37,21 @@ for (const { builder, buildFn } of builds) {
       expect(mod.test()).toBe("OK");
     });
 
+    it("inline compressed", async () => {
+      const { output } = await buildFn(
+        "fixture/static-import.mjs",
+        `${builder}-inline-compressed`,
+        { compress: true },
+      );
+      const code = output[0].code;
+      expect(code).toContain("H4sI"); // base64 of the gzip magic bytes
+      expect(code).not.toContain("AGFzbQ"); // base64 of the wasm magic bytes
+      const mod = await evalModule(code, {
+        url: r("fixture/static-import.mjs"),
+      });
+      expect(mod.test()).toBe("OK");
+    });
+
     it("esmImport", async () => {
       const name = `${builder}-esm-import`;
       const { output } = await buildFn("fixture/dynamic-import.mjs", name, {
