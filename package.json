@@ -1,6 +1,6 @@
 {
   "name": "unwasm",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "WebAssembly tools for JavaScript",
   "license": "MIT",
   "repository": "unjs/unwasm",

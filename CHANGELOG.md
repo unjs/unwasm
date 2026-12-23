@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.5
+
+[compare changes](https://github.com/unjs/unwasm/compare/v0.6.4...v0.6.5)
+
+### 🚀 Enhancements
+
+- **plugin:** Add `esmImportPath` option ([#132](https://github.com/unjs/unwasm/pull/132))
+
+### ❤️ Contributors
+
+- Pi0x <x@pi0.io>
+
 ## v0.6.4
 
 [compare changes](https://github.com/unjs/unwasm/compare/v0.6.3...v0.6.4)
