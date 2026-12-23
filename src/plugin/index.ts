@@ -8,19 +8,19 @@ import { getWasmESMBinding, getWasmModuleBinding } from "./runtime/binding";
 import { getPluginUtils } from "./runtime/utils";
 import {
   escapeRegExp,
+  getImportPath,
   sha1,
   UMWASM_HELPERS_ID,
   UNWASM_EXTERNAL_MARKER,
   UNWASM_EXTERNAL_PREFIX,
   UNWASM_EXTERNAL_RE,
   UnwasmPluginOptions,
+  WASM_ID_RE,
   WasmAsset,
 } from "./shared";
 
 export type { UnwasmPluginOptions } from "./shared";
 export type * from "./types";
-
-const WASM_ID_RE = /\.wasm(?:\?.*)?$/i;
 
 export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
   const assets: Record<string, WasmAsset> = Object.create(null);
@@ -56,6 +56,10 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
     return _parseCache[name];
   }
 
+  // Only the generated bindings import from a `.wasm` module
+  const isImportPath = (id: string, importer: string | undefined) =>
+    !!importer && WASM_ID_RE.test(importer) && id === getImportPath(importer, opts);
+
   const plugin: UnwasmPlugin = {
     name: "unwasm",
     options() {
@@ -83,7 +87,7 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
         if (id === UMWASM_HELPERS_ID) {
           return id;
         }
-        if (id.startsWith(UNWASM_EXTERNAL_PREFIX)) {
+        if (id.startsWith(UNWASM_EXTERNAL_PREFIX) || isImportPath(id, importer)) {
           return {
             id,
             external: true,
@@ -208,9 +212,9 @@ export function unwasm(opts: UnwasmPluginOptions): UnwasmPlugin {
     },
   };
 
-  // Only `esmImport` emits `.wasm` assets and external ids to rewrite. Bundlers
+  // Only `esmImport` without `esmImportPath` emits `.wasm` assets and external ids to rewrite. Bundlers
   // pay for each registered output hook, even when it returns at once.
-  if (opts.esmImport) {
+  if (opts.esmImport && !opts.esmImportPath) {
     plugin.generateBundle = function () {
       for (const asset of Object.values(assets)) {
         this.emitFile({

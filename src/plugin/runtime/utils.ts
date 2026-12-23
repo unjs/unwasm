@@ -1,28 +1,8 @@
-export function getPluginUtils() {
-  // --- Shared utils for the generated code ---
-  return /* js */ `
-export function debug(...args) {
-  console.log('[unwasm] [debug]', ...args);
-}
-
-export function getExports(input) {
+const GET_EXPORTS = /* js */ `function getExports(input) {
   return input?.instance?.exports || input?.exports || input;
-}
+}`;
 
-export function base64ToUint8Array(str) {
-  if (typeof Uint8Array.fromBase64 === "function") {
-    return Uint8Array.fromBase64(str);
-  }
-  const data = atob(str);
-  const size = data.length;
-  const bytes = new Uint8Array(size);
-  for (let i = 0; i < size; i++) {
-    bytes[i] = data.charCodeAt(i);
-  }
-  return bytes;
-}
-
-export function createLazyWasmModule(_instantiator) {
+const CREATE_LAZY_WASM_MODULE = /* js */ `function createLazyWasmModule(_instantiator) {
   const _exports = Object.create(null);
   let _loaded;
   let _promise;
@@ -72,6 +52,36 @@ export function createLazyWasmModule(_instantiator) {
   });
 
   return lazyProxy;
+}`;
+
+/** Helpers to inline in a binding that cannot import the virtual helpers module */
+export const inlineHelpers = {
+  getExports: GET_EXPORTS,
+  createLazyWasmModule: `${GET_EXPORTS}\n\n${CREATE_LAZY_WASM_MODULE}`,
+};
+
+export function getPluginUtils() {
+  // --- Shared utils for the generated code ---
+  return /* js */ `
+export function debug(...args) {
+  console.log('[unwasm] [debug]', ...args);
 }
+
+export ${GET_EXPORTS}
+
+export function base64ToUint8Array(str) {
+  if (typeof Uint8Array.fromBase64 === "function") {
+    return Uint8Array.fromBase64(str);
+  }
+  const data = atob(str);
+  const size = data.length;
+  const bytes = new Uint8Array(size);
+  for (let i = 0; i < size; i++) {
+    bytes[i] = data.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export ${CREATE_LAZY_WASM_MODULE}
   `;
 }

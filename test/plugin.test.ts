@@ -1,18 +1,19 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { existsSync, readdirSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { copyFile, cp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { it, describe, expect } from "vitest";
 import { evalModule } from "mlly";
 import { nodeResolve as rollupNodeResolve } from "@rollup/plugin-node-resolve";
 import { rollup } from "rollup";
 import { rolldown } from "rolldown";
-import { build as viteBuild } from "vite";
+import { build as viteBuild, createServer, createServerModuleRunner } from "vite";
+import { ESModulesEvaluator } from "vite/module-runner";
 import { rspack } from "@rspack/core";
 import { UnwasmPluginOptions, unwasm } from "../src/plugin";
 import { unwasmRspack } from "../src/plugin/rspack";
 import { sha1 } from "../src/plugin/shared";
 import { originalPositionFor, sourceContentFor, TraceMap } from "@jridgewell/trace-mapping";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -533,6 +534,157 @@ describe("plugin:output hooks", () => {
   }
 });
 
+describe("plugin:esmImportPath", () => {
+  const wasmDir = r("node_modules/@fixture/wasm/");
+  // Posix, Windows and URL paths, none of them reachable from the bundle
+  const paths: Record<string, (file: string) => string> = {
+    absolute: (file) => `/source/${basename(file)}`,
+    query: (file) => `/source/${basename(file)}?module`,
+    windows: (file) => "C:\\source\\" + basename(file),
+    file: (file) => pathToFileURL(file).href,
+    scheme: (file) => pathToFileURL(file).href.replace(/^file:/, "custom:"),
+  };
+
+  for (const { builder, buildFn } of builds) {
+    describe(builder, () => {
+      it.each(Object.keys(paths))("keeps the path as is: %s", async (type) => {
+        const esmImportPath = paths[type];
+        const name = `${builder}-esm-import-path-${type}`;
+        const { output } = await buildFn("fixture/dynamic-import.mjs", name, {
+          esmImport: true,
+          esmImportPath,
+        });
+        const code = (output as any[]).map((o) => o.code || "").join("\n");
+        // Quotes differ per builder
+        const imports = [...code.matchAll(/import\((["'`])(.+?\.wasm.*?)\1\)/g)].map((m) =>
+          m[2].replaceAll("\\\\", "\\"),
+        );
+        expect(imports.sort()).toEqual(
+          ["rand.wasm", "sum.wasm"].map((file) => esmImportPath(join(wasmDir, file))).sort(),
+        );
+        expect(code).not.toMatch(/unwasm[:-]external:/);
+        const files = await readdir(r(`.tmp/${name}`), { recursive: true });
+        expect(files.filter((file) => file.endsWith(".wasm"))).toEqual([]);
+      });
+
+      it.each(["dynamic-import", "module-import", "mixed-module-import"])(
+        "runs in workerd: %s",
+        async (fixture) => {
+          const name = `${builder}-esm-import-path-run-${fixture}`;
+          await buildFn(`fixture/${fixture}.mjs`, name, {
+            esmImport: true,
+            esmImportPath: paths.absolute,
+          });
+          await cp(wasmDir, r(`.tmp/${name}/source`), {
+            recursive: true,
+            filter: (file) => !/\.(mjs|json)$/.test(file),
+          });
+          const res = await _evalCloudflare(name);
+          expect(await res.text()).toBe("OK");
+        },
+      );
+    });
+  }
+
+  it.each([
+    ["", { lazy: true }],
+    ["", {}],
+    ["?module", { lazy: true }],
+    ["?module", {}],
+  ])("is used by every binding: %s %o", (query, pluginOpts) => {
+    const file = r("../examples/sum.wasm");
+    const plugin = unwasm({ ...pluginOpts, esmImport: true, esmImportPath: paths.windows });
+    const source = readFileSync(file).toString("binary");
+    const ctx = {} as any;
+    const { code } = plugin.transform.handler.call(ctx, source, file + query) as { code: string };
+    expect(code).toContain(String.raw`import("C:\\source\\sum.wasm")`);
+    // Self-contained: hosts without a bundler cannot import virtual modules
+    expect(code).not.toContain("unwasm:");
+    // Only external when imported by the binding
+    const resolveId = plugin.resolveId.handler;
+    const id = paths.windows(file);
+    expect(resolveId.call(ctx, id, file + query)).toEqual({ id, external: true });
+    const resolve = () => null;
+    expect(resolveId.call({ resolve } as any, id, r("entry.mjs"))).toBe(null);
+  });
+
+  it("does not register the output hooks", () => {
+    const plugin = unwasm({ esmImport: true, esmImportPath: paths.file });
+    expect(plugin).not.toHaveProperty("renderChunk");
+    expect(plugin).not.toHaveProperty("generateBundle");
+  });
+
+  it("is ignored without esmImport", async () => {
+    const { output } = await _rollupBuild("fixture/static-import.mjs", "path-only", {
+      esmImportPath: () => expect.unreachable(),
+    });
+    const mod = await evalModule(output[0].code, { url: r("fixture/static-import.mjs") });
+    expect(mod.test()).toBe("OK");
+  });
+
+  it.each(["rollup", "rspack"])("%s rejects a path the hooks cannot match", async (builder) => {
+    const { buildFn } = builds.find((b) => b.builder === builder)!;
+    const error = await buildFn("fixture/static-import.mjs", `${builder}-bad-path`, {
+      esmImport: true,
+      silent: true,
+      esmImportPath: () => "custom:sum",
+    }).catch((error_) => error_);
+    expect(error.message).toContain("`esmImportPath` has to return a path ending with `.wasm`");
+  });
+
+  // No bundle is written: modules are transformed one by one and run by a module runner.
+  describe("vite dev", () => {
+    const load = async (fixture: string, pluginOpts: UnwasmPluginOptions) => {
+      const server = await createServer({
+        configFile: false,
+        logLevel: "silent",
+        root: r("fixture"),
+        server: { middlewareMode: true, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        ssr: { noExternal: true },
+        plugins: [unwasm(pluginOpts)],
+      });
+      const external: string[] = [];
+      // Like workerd, which gives a compiled module for a `.wasm` import
+      class Evaluator extends ESModulesEvaluator {
+        override async runExternalModule(id: string) {
+          external.push(id);
+          const file = fileURLToPath(id.replace(/^wasm:/, "file:"));
+          return { default: new WebAssembly.Module(await readFile(file)) };
+        }
+      }
+      const runner = createServerModuleRunner(server.environments.ssr, {
+        hmr: false,
+        evaluator: new Evaluator(),
+      });
+      try {
+        const mod = await runner.import(r(`fixture/${fixture}.mjs`));
+        return { result: await mod.test(), external };
+      } finally {
+        await runner.close();
+        await server.close();
+      }
+    };
+    // Vite leaves imports of an unknown `<scheme>://` to the runtime
+    const esmImportPath = (file: string) => pathToFileURL(file).href.replace(/^file:/, "wasm:");
+
+    it.each([
+      ["dynamic-import", ["rand.wasm", "sum.wasm"]],
+      ["static-import", ["rand.wasm", "sum.wasm"]],
+      ["module-import", ["sum.wasm"]],
+      ["esm-integration", ["add-esmi.wasm"]],
+    ])("imports the original file: %s", async (fixture, files) => {
+      const { result, external } = await load(fixture, { esmImport: true, esmImportPath });
+      expect(result).toBe("OK");
+      expect(external.sort()).toEqual(files.map((file) => esmImportPath(join(wasmDir, file))));
+    });
+
+    it("cannot load the placeholder of esmImport alone", async () => {
+      await expect(load("static-import", { esmImport: true })).rejects.toThrow("unwasm:external:");
+    });
+  });
+});
+
 describe("plugin:sync", () => {
   // Hosts running hooks inside sync loader hooks (e.g. env-runner's self
   // runner) return `this.resolve()` results directly and can't await hooks.
@@ -721,6 +873,8 @@ export default {
     ],
   });
   const res = await mf.dispatchFetch("http://localhost");
+  // Read the body first: disposing closes the connection
+  const body = await res.text();
   await mf.dispose();
-  return res;
+  return new Response(body, { status: res.status });
 }

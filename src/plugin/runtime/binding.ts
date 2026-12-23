@@ -1,29 +1,31 @@
 import {
+  getImportPath,
   UMWASM_HELPERS_ID,
   UNWASM_EXTERNAL_PREFIX,
   WasmAsset,
   UnwasmPluginOptions,
 } from "../shared";
 import { getWasmImports } from "./imports";
+import { inlineHelpers } from "./utils";
 
 /* Generate the binding code for the wasm module */
 export function getWasmESMBinding(asset: WasmAsset, opts: UnwasmPluginOptions) {
   const autoImports = getWasmImports(asset, opts);
 
   const instantiateCode: string = opts.esmImport
-    ? getESMImportInstantiate(asset, autoImports.code)
+    ? getESMImportInstantiate(asset, autoImports.code, opts)
     : getBase64Instantiate(asset, autoImports.code);
 
   return opts.lazy !== true && autoImports.resolved
-    ? getExports(asset, instantiateCode)
-    : getLazyExports(asset, instantiateCode);
+    ? getExports(asset, instantiateCode, opts)
+    : getLazyExports(asset, instantiateCode, opts);
 }
 
 /** Generate WebAssembly.Module binding for compatibility */
 export function getWasmModuleBinding(asset: WasmAsset, opts: UnwasmPluginOptions) {
   return opts.esmImport
     ? /* js */ `
-const _mod = ${opts.lazy === true ? "" : `await`} import("${UNWASM_EXTERNAL_PREFIX}${asset.name}").then(r => r.default || r);
+const _mod = ${opts.lazy === true ? "" : `await`} import(${getImportSpecifier(asset, opts)}).then(r => r.default || r);
 export default _mod;
   `
     : /* js */ `
@@ -34,13 +36,19 @@ export default _mod;
   `;
 }
 
+/** String literal to import the `.wasm` file from: the user defined path, or a placeholder rewritten at bundle time */
+function getImportSpecifier(asset: WasmAsset, opts: UnwasmPluginOptions) {
+  const path = getImportPath(asset.id, opts);
+  return path === undefined ? `"${UNWASM_EXTERNAL_PREFIX}${asset.name}"` : JSON.stringify(path);
+}
+
 /** Get the code to instantiate module with direct import */
-function getESMImportInstantiate(asset: WasmAsset, importsCode: string) {
+function getESMImportInstantiate(asset: WasmAsset, importsCode: string, opts: UnwasmPluginOptions) {
   return /* js */ `
 ${importsCode}
 
 async function _instantiate(imports = _imports) {
-const _mod = await import("${UNWASM_EXTERNAL_PREFIX}${asset.name}").then(r => r.default || r);
+const _mod = await import(${getImportSpecifier(asset, opts)}).then(r => r.default || r);
 return WebAssembly.instantiate(_mod, imports)
 }
   `;
@@ -59,10 +67,20 @@ function _instantiate(imports = _imports) {
   `;
 }
 
+/**
+ * With a custom import path, the binding may be loaded by a runtime instead of a
+ * bundler, and workerd cuts an import specifier at `\0`: do not import the helpers.
+ */
+function getHelper(name: keyof typeof inlineHelpers, opts: UnwasmPluginOptions) {
+  return opts.esmImport && opts.esmImportPath
+    ? inlineHelpers[name]
+    : `import { ${name} } from "${UMWASM_HELPERS_ID}";`;
+}
+
 /** Get the exports code with top level await support */
-function getExports(asset: WasmAsset, instantiateCode: string) {
+function getExports(asset: WasmAsset, instantiateCode: string, opts: UnwasmPluginOptions) {
   return /* js */ `
-import { getExports } from "${UMWASM_HELPERS_ID}";
+${getHelper("getExports", opts)}
 
 ${instantiateCode}
 
@@ -77,9 +95,9 @@ export default defaultExport;
 }
 
 /** Proxied exports when imports are needed or we can't have top-level await */
-function getLazyExports(asset: WasmAsset, instantiateCode: string) {
+function getLazyExports(asset: WasmAsset, instantiateCode: string, opts: UnwasmPluginOptions) {
   return /* js */ `
-import { createLazyWasmModule } from "${UMWASM_HELPERS_ID}";
+${getHelper("createLazyWasmModule", opts)}
 
 ${instantiateCode}
 

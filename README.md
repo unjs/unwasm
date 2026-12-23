@@ -129,7 +129,23 @@ export default {
 ### Plugin Options
 
 - `esmImport` (default: `false`): Import the `.wasm` file directly instead of bundling it. Required on Cloudflare Workers, and works in any environment with native `.wasm` module imports.
+- `esmImportPath`: With `esmImport`, a function that gets the absolute path of a `.wasm` file and returns the path to import it from. See [custom import path](#custom-import-path).
 - `lazy` (default: `false`): Import `.wasm` files through a lazily evaluated proxy, for runtimes without top-level `await`.
+
+#### Custom import path
+
+By default, `esmImport` emits the `.wasm` file next to the bundle and imports it with a relative path. This needs a bundle, so it does not work with Vite's dev server, which writes none. With `esmImportPath`, the generated bindings import the path you return instead, and nothing is emitted:
+
+```js
+unwasm({
+  esmImport: true,
+  esmImportPath: (file) => `my-runtime:${file}`,
+});
+```
+
+- The runtime (or its module runner) has to resolve this path to a `WebAssembly.Module`.
+- The path has to end with `.wasm`, optionally followed by a query, and be absolute or a URL. Bundlers may rewrite relative paths.
+- The function is called more than once per file and has to return the same path each time.
 
 ## Tools
 
